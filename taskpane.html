@@ -1,0 +1,93 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Reply with Gemini</title>
+  <script src="https://appsforoffice.microsoft.com/lib/1/hosted/office.js"></script>
+  <link rel="stylesheet" href="taskpane.css" />
+</head>
+<body>
+  <div class="container">
+    <header class="header">
+      <div class="brand">
+        <img src="assets/icon-32.png" alt="Gemini" class="brand-icon" />
+        <div>
+          <h1>Reply with Gemini</h1>
+          <span id="modeBadge" class="badge">Loading...</span>
+        </div>
+      </div>
+      <button id="toggleSettingsBtn" class="icon-btn" title="API Key &amp; Settings">&#9881;</button>
+    </header>
+
+    <!-- Settings Panel -->
+    <section id="settingsPanel" class="card settings-panel hidden">
+      <label for="apiKeyInput">Gemini API Key</label>
+      <input id="apiKeyInput" type="password" placeholder="AIza..." autocomplete="off" />
+      <p class="hint">
+        Stored locally in Outlook. Get a key at
+        <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">Google AI Studio</a>.
+      </p>
+
+      <label for="modelSelect">Model</label>
+      <select id="modelSelect">
+        <option value="gemini-3.6-flash">Gemini 3.6 Flash (Recommended)</option>
+        <option value="gemini-3.5-flash-lite">Gemini 3.5 Flash-Lite (Fastest)</option>
+        <option value="gemini-3.8-flash">Gemini 3.8 Flash</option>
+      </select>
+
+      <button id="saveSettingsBtn" class="btn btn-secondary">Save Settings</button>
+    </section>
+
+    <!-- Email Context Preview -->
+    <section class="card context-card">
+      <div class="context-header">
+        <span class="label-sm">Current Email</span>
+        <button id="refreshEmailBtn" class="link-btn" title="Re-read email">Refresh</button>
+      </div>
+      <div id="emailSubject" class="email-subject">Reading email...</div>
+      <div id="emailFrom" class="email-from"></div>
+    </section>
+
+    <!-- Prompt & Controls -->
+    <section class="card">
+      <label class="label-sm">Quick Intent</label>
+      <div class="chips" id="intentChips">
+        <button class="chip active" data-intent="Reply professionally and concisely, addressing all key points.">Professional</button>
+        <button class="chip" data-intent="Acknowledge receipt and confirm next steps briefly.">Acknowledge</button>
+        <button class="chip" data-intent="Ask politely for a timeline or status update.">Ask Timeline</button>
+        <button class="chip" data-intent="Politely decline while keeping the tone warm and constructive.">Polite Decline</button>
+        <button class="chip" data-intent="Reply in natural Hindi / Hinglish matching a polite workplace tone.">Hindi / Hinglish</button>
+      </div>
+
+      <label for="customPrompt" class="label-sm">Additional Instructions (Optional)</label>
+      <textarea id="customPrompt" rows="2" placeholder="e.g., Tell Nishi we received all 4 shots and will send comps by Friday..."></textarea>
+
+      <button id="generateBtn" class="btn btn-primary">Generate Reply</button>
+    </section>
+
+    <!-- Status / Error Banner -->
+    <div id="statusBanner" class="status-banner hidden"></div>
+
+    <!-- Generated Draft -->
+    <section id="draftSection" class="card hidden">
+      <div class="context-header">
+        <label for="draftOutput" class="label-sm">Draft Reply</label>
+        <button id="copyBtn" class="link-btn">Copy</button>
+      </div>
+      <textarea id="draftOutput" rows="8"></textarea>
+
+      <div id="replyModeRow" class="reply-mode-row">
+        <label class="checkbox-label">
+          <input type="checkbox" id="replyAllCheckbox" checked />
+          Reply All
+        </label>
+      </div>
+
+      <button id="insertBtn" class="btn btn-success">Insert into Outlook Reply</button>
+    </section>
+  </div>
+
+  <script src="taskpane.js"></script>
+</body>
+</html>
