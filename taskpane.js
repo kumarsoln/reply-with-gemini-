@@ -3,6 +3,7 @@
 const STORAGE_KEY = "gemini_outlook_api_key";
 const STORAGE_MODEL = "gemini_outlook_model";
 
+let isOutlookOnIOS = false;
 let selectedIntent = "Reply professionally and concisely, addressing all key points.";
 let currentEmail = { subject: "", from: "", body: "", isCompose: false };
 
@@ -30,6 +31,7 @@ const els = {
 
 Office.onReady((info) => {
   if (info.host === Office.HostType.Outlook) {
+    isOutlookOnIOS = info.platform === Office.PlatformType.iOS;
     loadSettings();
     bindEvents();
     readCurrentItem();
@@ -103,14 +105,15 @@ function readCurrentItem() {
     return;
   }
 
-  // Detect Read vs Compose mode
-  const isCompose = typeof item.displayReplyForm !== "function";
+  const isCompose = typeof item.subject?.getAsync === "function";
+  const opensNewDraft = !isCompose && isOutlookOnIOS;
   currentEmail.isCompose = isCompose;
   els.modeBadge.textContent = isCompose ? "Compose Mode" : "Read Mode";
-  els.replyModeRow.classList.toggle("hidden", isCompose);
+  els.replyModeRow.classList.toggle("hidden", isCompose || opensNewDraft);
   els.insertBtn.textContent = isCompose
     ? "Insert into Email Body"
-    : "Open Reply with Draft";
+    : opensNewDraft ? "Open in Outlook app" : "Open Reply with Draft";
+  els.insertBtn.title = opensNewDraft ? "Opens a new unsent email" : "";
 
   if (isCompose) {
     item.subject.getAsync((res) => {
@@ -225,6 +228,18 @@ function insertReply() {
   const item = Office.context.mailbox.item;
   const draft = els.draftOutput.value.trim();
   if (!item || !draft) return;
+
+  if (!currentEmail.isCompose && isOutlookOnIOS) {
+    const originalSubject = item.subject || "";
+    const subject = originalSubject && !/^re:/i.test(originalSubject)
+      ? `Re: ${originalSubject}`
+      : originalSubject;
+    const recipient = (item.replyTo?.length === 1 ? item.replyTo[0] : item.from)?.emailAddress || "";
+    const composeUrl = `ms-outlook://compose?to=${encodeURIComponent(recipient)}&subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(draft)}`;
+    showStatus("Outlook opens a new email. To reply in the original thread, copy the draft and paste it into Reply.", "info");
+    window.location.href = composeUrl;
+    return;
+  }
 
   const htmlBody = `<div style="font-family: Calibri, Arial, sans-serif; font-size: 11pt;">${escapeHtml(draft)}</div>`;
 
