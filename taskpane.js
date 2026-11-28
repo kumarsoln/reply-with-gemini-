@@ -3,9 +3,8 @@
 const STORAGE_KEY = "gemini_outlook_api_key";
 const STORAGE_MODEL = "gemini_outlook_model";
 
-let isOutlookOnIOS = false;
 let selectedIntent = "Reply professionally and concisely, addressing all key points.";
-let currentEmail = { subject: "", from: "", body: "", isCompose: false };
+let currentEmail = { subject: "", from: "", body: "", isCompose: false, isMobile: false };
 
 const els = {
   modeBadge: document.getElementById("modeBadge"),
@@ -31,12 +30,15 @@ const els = {
 
 Office.onReady((info) => {
   if (info.host === Office.HostType.Outlook) {
-    isOutlookOnIOS = info.platform === Office.PlatformType.iOS;
+    currentEmail.isMobile =
+      info.platform === Office.PlatformType.iOS ||
+      info.platform === Office.PlatformType.Android ||
+      /iPhone|iPad|iPod|Android/i.test(navigator.userAgent);
+
     loadSettings();
     bindEvents();
     readCurrentItem();
 
-    // Update automatically when user selects another email (if supported)
     if (Office.context.mailbox.addHandlerAsync) {
       Office.context.mailbox.addHandlerAsync(
         Office.EventType.ItemChanged,
@@ -50,7 +52,7 @@ Office.onReady((info) => {
 
 function loadSettings() {
   const savedKey = localStorage.getItem(STORAGE_KEY) || "";
-  const savedModel = localStorage.getItem(STORAGE_MODEL) || "gemini-3.6-flash";
+  const savedModel = localStorage.getItem(STORAGE_MODEL) || "gemini-3.5-flash-lite";
   els.apiKeyInput.value = savedKey;
   els.modelSelect.value = savedModel;
   if (!savedKey) {
@@ -86,14 +88,8 @@ function bindEvents() {
   els.insertBtn.addEventListener("click", insertReply);
 
   els.copyBtn.addEventListener("click", async () => {
-    try {
-      await navigator.clipboard.writeText(els.draftOutput.value);
-      showStatus("Copied to clipboard.", "info");
-    } catch {
-      els.draftOutput.select();
-      document.execCommand("copy");
-      showStatus("Copied to clipboard.", "info");
-    }
+    const copied = await copyToClipboard(els.draftOutput.value);
+    showStatus(copied ? "Copied to clipboard." : "Copy failed. Select the draft and copy it manually.", copied ? "info" : "error");
   });
 }
 
@@ -106,24 +102,29 @@ function readCurrentItem() {
   }
 
   const isCompose = typeof item.subject?.getAsync === "function";
-  const opensNewDraft = !isCompose && isOutlookOnIOS;
   currentEmail.isCompose = isCompose;
   els.modeBadge.textContent = isCompose ? "Compose Mode" : "Read Mode";
-  els.replyModeRow.classList.toggle("hidden", isCompose || opensNewDraft);
-  els.insertBtn.textContent = isCompose
-    ? "Insert into Email Body"
-    : opensNewDraft ? "Open in Outlook app" : "Open Reply with Draft";
-  els.insertBtn.title = opensNewDraft ? "Opens a new unsent email" : "";
+
+  if (currentEmail.isMobile) {
+    els.replyModeRow.classList.add("hidden");
+    els.insertBtn.textContent = "Copy Draft & Close";
+  } else {
+    els.replyModeRow.classList.toggle("hidden", isCompose);
+    els.insertBtn.textContent = isCompose
+      ? "Insert into Email Body"
+      : "Open Reply with Draft";
+  }
 
   if (isCompose) {
     item.subject.getAsync((res) => {
-      currentEmail.subject = res.status === Office.AsyncResultStatus.Succeeded ? res.value : "(No subject)";
+      currentEmail.subject =
+        res.status === Office.AsyncResultStatus.Succeeded ? res.value : "(No subject)";
       els.emailSubject.textContent = currentEmail.subject || "(No subject)";
     });
     els.emailFrom.textContent = "Drafting in compose window";
   } else {
     currentEmail.subject = item.subject || "(No subject)";
-    const fromName = item.from ? (item.from.displayName || item.from.emailAddress || "") : "";
+    const fromName = item.from ? item.from.displayName || item.from.emailAddress || "" : "";
     currentEmail.from = fromName;
     els.emailSubject.textContent = currentEmail.subject;
     els.emailFrom.textContent = fromName ? `From: ${fromName}` : "";
@@ -138,9 +139,36 @@ function readCurrentItem() {
   });
 }
 
+async function callGemini(apiKey, model, systemPrompt, userPrompt) {
+  const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
+  const response = await fetch(endpoint, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "x-goog-api-key": apiKey
+    },
+    body: JSON.stringify({
+      system_instruction: { parts: [{ text: systemPrompt }] },
+      contents: [{ role: "user", parts: [{ text: userPrompt }] }]
+    })
+  });
+  const data = await response.json();
+  if (!response.ok) {
+    const err = new Error(data?.error?.message || `HTTP ${response.status}`);
+    err.status = response.status;
+    throw err;
+  }
+  return (
+    data?.candidates?.[0]?.content?.parts
+      ?.map((p) => p.text || "")
+      .join("")
+      .trim() || ""
+  );
+}
+
 async function generateReply() {
   const apiKey = (localStorage.getItem(STORAGE_KEY) || "").trim();
-  const model = localStorage.getItem(STORAGE_MODEL) || "gemini-3.6-flash";
+  const primaryModel = localStorage.getItem(STORAGE_MODEL) || "gemini-3.5-flash-lite";
 
   if (!apiKey) {
     els.settingsPanel.classList.remove("hidden");
@@ -154,9 +182,10 @@ async function generateReply() {
 
   const extra = els.customPrompt.value.trim();
   const systemPrompt = [
-    "You are an expert email assistant inside Microsoft Outlook.",
+    "You are an expert VFX production and email assistant inside Microsoft Outlook.",
     "Write only the email reply body (no subject line, no markdown code fences, no commentary).",
-    "STRICT RULE: Do NOT include any closing, sign-off, or email signature (no Best regards, Thanks, Best, name, title, company, or phone number) at the end of the reply. End immediately after the last sentence of the body, because Outlook already inserts the user signature."
+    "Preserve all shot codes, package names, and version numbers verbatim.",
+    "Do NOT include any closing, sign-off, or signature (such as Best regards, Thanks, name, title, or phone number) because Outlook already adds the user signature automatically."
   ].join(" ");
 
   const userPrompt = [
@@ -170,37 +199,16 @@ async function generateReply() {
     .join("\n\n");
 
   try {
-    const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
-    const response = await fetch(endpoint, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "x-goog-api-key": apiKey
-      },
-      body: JSON.stringify({
-        system_instruction: {
-          parts: [{ text: systemPrompt }]
-        },
-        contents: [
-          {
-            role: "user",
-            parts: [{ text: userPrompt }]
-          }
-        ]
-      })
-    });
-
-    const data = await response.json();
-    if (!response.ok) {
-      const msg = data?.error?.message || `HTTP ${response.status}`;
-      throw new Error(msg);
+    let replyText;
+    try {
+      replyText = await callGemini(apiKey, primaryModel, systemPrompt, userPrompt);
+    } catch (err) {
+      if ((err.status === 503 || err.status === 429) && primaryModel !== "gemini-3.5-flash-lite") {
+        replyText = await callGemini(apiKey, "gemini-3.5-flash-lite", systemPrompt, userPrompt);
+      } else {
+        throw err;
+      }
     }
-
-    const replyText =
-      data?.candidates?.[0]?.content?.parts
-        ?.map((p) => p.text || "")
-        .join("")
-        .trim() || "";
 
     if (!replyText) {
       throw new Error("Gemini returned an empty response.");
@@ -216,6 +224,25 @@ async function generateReply() {
   }
 }
 
+async function copyToClipboard(text) {
+  try {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      await navigator.clipboard.writeText(text);
+      return true;
+    }
+  } catch {
+    // Fall back to execCommand for iOS WKWebView
+  }
+  try {
+    els.draftOutput.focus();
+    els.draftOutput.select();
+    els.draftOutput.setSelectionRange(0, text.length);
+    return document.execCommand("copy");
+  } catch {
+    return false;
+  }
+}
+
 function escapeHtml(text) {
   return text
     .replace(/&/g, "&amp;")
@@ -224,20 +251,22 @@ function escapeHtml(text) {
     .replace(/\n/g, "<br/>");
 }
 
-function insertReply() {
+async function insertReply() {
   const item = Office.context.mailbox.item;
   const draft = els.draftOutput.value.trim();
   if (!item || !draft) return;
 
-  if (!currentEmail.isCompose && isOutlookOnIOS) {
-    const originalSubject = item.subject || "";
-    const subject = originalSubject && !/^re:/i.test(originalSubject)
-      ? `Re: ${originalSubject}`
-      : originalSubject;
-    const recipient = (item.replyTo?.length === 1 ? item.replyTo[0] : item.from)?.emailAddress || "";
-    const composeUrl = `ms-outlook://compose?to=${encodeURIComponent(recipient)}&subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(draft)}`;
-    showStatus("Outlook opens a new email. To reply in the original thread, copy the draft and paste it into Reply.", "info");
-    window.location.href = composeUrl;
+  if (currentEmail.isMobile) {
+    if (!await copyToClipboard(draft)) {
+      showStatus("Copy failed. Select the draft and copy it manually.", "error");
+      return;
+    }
+    showStatus("Copied! Closing...", "info");
+    setTimeout(() => {
+      if (Office.context.ui && typeof Office.context.ui.closeContainer === "function") {
+        Office.context.ui.closeContainer();
+      }
+    }, 250);
     return;
   }
 
