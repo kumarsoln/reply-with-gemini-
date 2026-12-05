@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Smart Reply</title>
   <script src="https://appsforoffice.microsoft.com/lib/1/hosted/office.js"></script>
-  <link rel="stylesheet" href="taskpane.css" />
+  <link rel="stylesheet" href="taskpane.css?v=short-voice-1" />
 </head>
 <body>
   <div class="container">
@@ -53,14 +53,15 @@
     <section class="card">
       <label class="label-sm">Quick Intent</label>
       <div class="chips" id="intentChips">
-        <button class="chip active" data-intent="Reply professionally and concisely, addressing all key points.">Professional</button>
+        <button class="chip active" data-intent="Write a very short, crisp 1-2 sentence reply getting straight to the point.">Short Reply</button>
+        <button class="chip" data-intent="Reply professionally and concisely, addressing all key points.">Professional</button>
         <button class="chip" data-intent="Acknowledge receipt and confirm next steps briefly.">Acknowledge</button>
         <button class="chip" data-intent="Ask politely for a timeline or status update.">Ask Timeline</button>
         <button class="chip" data-intent="Politely decline while keeping the tone warm and constructive.">Polite Decline</button>
-        <button class="chip" data-intent="Reply in natural Hindi / Hinglish matching a polite workplace tone.">Hindi / Hinglish</button>
       </div>
 
-      <label for="customPrompt" class="label-sm">Additional Instructions (Optional)</label>
+      <div class="context-header"><label for="customPrompt" class="label-sm">Additional Instructions (Optional)</label>
+        <button id="voiceBtn" type="button" class="voice-btn" title="Speak instructions">🎤 Voice</button></div>
       <textarea id="customPrompt" rows="2" placeholder="e.g., Tell Nishi we received all 4 shots and will send comps by Friday..."></textarea>
 
       <button id="generateBtn" class="btn btn-primary">Generate Reply</button>
@@ -88,6 +89,6 @@
     </section>
   </div>
 
-  <script src="taskpane.js?v=outlook-compose-1"></script>
+  <script src="taskpane.js?v=short-voice-1"></script>
 </body>
 </html>

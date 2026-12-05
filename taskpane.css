@@ -241,3 +241,34 @@ textarea {
 .hidden {
   display: none;
 }
+
+.voice-btn {
+  border: 1px solid var(--border);
+  background: #f8f9fa;
+  color: var(--text);
+  border-radius: 14px;
+  padding: 3px 10px;
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.voice-btn:hover:not(:disabled) {
+  background: var(--info-bg);
+  border-color: var(--primary);
+  color: var(--primary);
+}
+
+.voice-btn.recording {
+  background: var(--danger-bg);
+  border-color: var(--danger-text);
+  color: var(--danger-text);
+}
+
+.voice-btn:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}

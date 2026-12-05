@@ -3,8 +3,9 @@
 const STORAGE_KEY = "gemini_outlook_api_key";
 const STORAGE_MODEL = "gemini_outlook_model";
 
-let selectedIntent = "Reply professionally and concisely, addressing all key points.";
+let selectedIntent = "Write a very short, crisp 1-2 sentence reply getting straight to the point.";
 let currentEmail = { subject: "", from: "", body: "", isCompose: false, isMobile: false };
+let mediaRecorder = null, audioChunks = [], audioStream = null, recordingTimer = null, recordingSeconds = 0, speechRecognition = null, isRecording = false;
 
 const els = {
   modeBadge: document.getElementById("modeBadge"),
@@ -17,6 +18,7 @@ const els = {
   emailSubject: document.getElementById("emailSubject"),
   emailFrom: document.getElementById("emailFrom"),
   intentChips: document.getElementById("intentChips"),
+  voiceBtn: document.getElementById("voiceBtn"),
   customPrompt: document.getElementById("customPrompt"),
   generateBtn: document.getElementById("generateBtn"),
   statusBanner: document.getElementById("statusBanner"),
@@ -86,6 +88,7 @@ function bindEvents() {
 
   els.generateBtn.addEventListener("click", generateReply);
   els.insertBtn.addEventListener("click", insertReply);
+  if (els.voiceBtn) els.voiceBtn.addEventListener("click", toggleVoiceInput);
 
   els.copyBtn.addEventListener("click", async () => {
     const copied = await copyToClipboard(els.draftOutput.value);
@@ -301,4 +304,224 @@ function showStatus(msg, type = "info") {
 
 function hideStatus() {
   els.statusBanner.classList.add("hidden");
+}
+
+function getSupportedAudioMimeType() {
+  if (typeof MediaRecorder === "undefined") return "";
+  const types = [
+    "audio/webm;codecs=opus",
+    "audio/webm",
+    "audio/mp4",
+    "audio/aac",
+    "audio/ogg;codecs=opus"
+  ];
+  for (const t of types) {
+    if (MediaRecorder.isTypeSupported && MediaRecorder.isTypeSupported(t)) {
+      return t;
+    }
+  }
+  return "";
+}
+
+function setVoiceBtnState(recording, label) {
+  isRecording = recording;
+  if (!els.voiceBtn) return;
+  els.voiceBtn.classList.toggle("recording", recording);
+  els.voiceBtn.textContent = label || (recording ? "⏹ Stop" : "🎤 Voice");
+}
+
+function stopAudioStream() {
+  if (recordingTimer) {
+    clearInterval(recordingTimer);
+    recordingTimer = null;
+  }
+  if (audioStream) {
+    audioStream.getTracks().forEach((t) => t.stop());
+    audioStream = null;
+  }
+}
+
+async function toggleVoiceInput() {
+  if (isRecording) {
+    stopVoiceRecording();
+    return;
+  }
+
+  hideStatus();
+
+  if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia && typeof MediaRecorder !== "undefined") {
+    try {
+      audioStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const mimeType = getSupportedAudioMimeType();
+      mediaRecorder = mimeType ? new MediaRecorder(audioStream, { mimeType }) : new MediaRecorder(audioStream);
+      audioChunks = [];
+      recordingSeconds = 0;
+
+      mediaRecorder.ondataavailable = (e) => {
+        if (e.data && e.data.size > 0) {
+          audioChunks.push(e.data);
+        }
+      };
+
+      mediaRecorder.onstop = async () => {
+        stopAudioStream();
+        setVoiceBtnState(false, "🎤 Voice");
+        const blobType = mediaRecorder.mimeType || mimeType || "audio/mp4";
+        const audioBlob = new Blob(audioChunks, { type: blobType });
+        if (audioBlob.size > 0) {
+          await transcribeAudioWithGemini(audioBlob, blobType);
+        }
+      };
+
+      mediaRecorder.start();
+      setVoiceBtnState(true, "⏹ Stop (0:00)");
+      recordingTimer = setInterval(() => {
+        recordingSeconds += 1;
+        const mins = Math.floor(recordingSeconds / 60);
+        const secs = String(recordingSeconds % 60).padStart(2, "0");
+        setVoiceBtnState(true, `⏹ Stop (${mins}:${secs})`);
+      }, 1000);
+      return;
+    } catch (err) {
+      stopAudioStream();
+    }
+  }
+
+  const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if (SpeechRec) {
+    try {
+      speechRecognition = new SpeechRec();
+      speechRecognition.continuous = true;
+      speechRecognition.interimResults = false;
+      speechRecognition.lang = "en-IN";
+
+      speechRecognition.onresult = (event) => {
+        let transcript = "";
+        for (let i = event.resultIndex; i < event.results.length; i++) {
+          if (event.results[i].isFinal) {
+            transcript += event.results[i][0].transcript + " ";
+          }
+        }
+        transcript = transcript.trim();
+        if (transcript) {
+          const existing = els.customPrompt.value.trim();
+          els.customPrompt.value = existing ? `${existing} ${transcript}` : transcript;
+        }
+      };
+
+      speechRecognition.onerror = () => {
+        setVoiceBtnState(false, "🎤 Voice");
+        showStatus("Microphone blocked in Outlook sidebar. Tip: Click the text box and press Fn twice for macOS Dictation.", "error");
+      };
+
+      speechRecognition.onend = () => {
+        setVoiceBtnState(false, "🎤 Voice");
+      };
+
+      speechRecognition.start();
+      setVoiceBtnState(true, "⏹ Stop");
+      return;
+    } catch {
+      setVoiceBtnState(false, "🎤 Voice");
+    }
+  }
+
+  showStatus("Microphone access is not available in Outlook's sidebar. Click the text box and press Fn twice (or Edit → Start Dictation) to use macOS Dictation.", "error");
+}
+
+function stopVoiceRecording() {
+  if (mediaRecorder && mediaRecorder.state !== "inactive") {
+    mediaRecorder.stop();
+  } else if (speechRecognition) {
+    speechRecognition.stop();
+    speechRecognition = null;
+    setVoiceBtnState(false, "🎤 Voice");
+  } else {
+    stopAudioStream();
+    setVoiceBtnState(false, "🎤 Voice");
+  }
+}
+
+function blobToBase64(blob) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onloadend = () => {
+      const result = reader.result || "";
+      const base64 = String(result).split(",")[1] || "";
+      resolve(base64);
+    };
+    reader.onerror = reject;
+    reader.readAsDataURL(blob);
+  });
+}
+
+async function transcribeAudioWithGemini(audioBlob, rawMimeType) {
+  const apiKey = (localStorage.getItem(STORAGE_KEY) || "").trim();
+  const model = localStorage.getItem(STORAGE_MODEL) || "gemini-3.5-flash-lite";
+
+  if (!apiKey) {
+    els.settingsPanel.classList.remove("hidden");
+    showStatus("Please enter and save your Gemini API key first.", "error");
+    return;
+  }
+
+  els.voiceBtn.disabled = true;
+  els.voiceBtn.textContent = "Transcribing...";
+  showStatus("Transcribing voice...", "info");
+
+  try {
+    const base64Audio = await blobToBase64(audioBlob);
+    const mimeType = (rawMimeType || "audio/mp4").split(";")[0];
+    const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
+
+    const response = await fetch(endpoint, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "x-goog-api-key": apiKey
+      },
+      body: JSON.stringify({
+        contents: [
+          {
+            role: "user",
+            parts: [
+              {
+                text: "Transcribe this voice instruction for an email reply accurately. Output only the transcribed text, with no quotes or extra commentary."
+              },
+              {
+                inline_data: {
+                  mime_type: mimeType,
+                  data: base64Audio
+                }
+              }
+            ]
+          }
+        ]
+      })
+    });
+
+    const data = await response.json();
+    if (!response.ok) {
+      throw new Error(data?.error?.message || `HTTP ${response.status}`);
+    }
+
+    const transcript =
+      data?.candidates?.[0]?.content?.parts
+        ?.map((p) => p.text || "")
+        .join("")
+        .trim() || "";
+
+    if (!transcript) {
+      throw new Error("Could not transcribe audio.");
+    }
+
+    const existing = els.customPrompt.value.trim();
+    els.customPrompt.value = existing ? `${existing} ${transcript}` : transcript;
+    showStatus("Voice added to instructions.", "info");
+  } catch (err) {
+    showStatus(`Voice error: ${err.message}`, "error");
+  } finally {
+    els.voiceBtn.disabled = false;
+    setVoiceBtnState(false, "🎤 Voice");
+  }
 }
